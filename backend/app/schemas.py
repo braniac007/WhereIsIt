@@ -32,3 +32,7 @@ class MemoryItem(BaseModel):
 class TtsRequest(BaseModel):
     text: str
     language: Optional[Literal["en", "hi"]] = None
+
+
+class TranscribeResponse(BaseModel):
+    transcript: str

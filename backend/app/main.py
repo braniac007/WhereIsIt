@@ -1,3 +1,4 @@
+import os
 from typing import Literal, Optional
 
 from fastapi import FastAPI, File, Form, HTTPException, Response, UploadFile
@@ -14,18 +15,25 @@ from app.rag_service import (
 )
 from app.schemas import (
     MemoryItem,
+    TranscribeResponse,
     TtsRequest,
     VoiceCommandRequest,
     VoiceCommandResponse,
 )
 
 MAX_AUDIO_BYTES = 20 * 1024 * 1024  # 20 MB limit for inline audio transcription
+_DEFAULT_ORIGINS = "http://localhost:5173,http://localhost:8080"
+ALLOWED_ORIGINS = [
+    origin.strip()
+    for origin in os.getenv("ALLOWED_ORIGINS", _DEFAULT_ORIGINS).split(",")
+    if origin.strip()
+]
 
 app = FastAPI(title="WhereIsIt API")
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173"],
+    allow_origins=ALLOWED_ORIGINS,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -107,6 +115,33 @@ def voice_command(payload: VoiceCommandRequest) -> VoiceCommandResponse:
 
     try:
         return _run_voice_command(text, payload.mode)
+    except Exception as exc:
+        _raise_gemini_http_error(exc)
+
+
+@app.post("/api/transcribe", response_model=TranscribeResponse)
+async def transcribe_only(audio: UploadFile = File(...)) -> TranscribeResponse:
+    audio_bytes = await audio.read()
+    if not audio_bytes:
+        raise HTTPException(status_code=400, detail="Audio file is empty.")
+    if len(audio_bytes) > MAX_AUDIO_BYTES:
+        raise HTTPException(
+            status_code=400,
+            detail="Audio recording is too large (max 20 MB).",
+        )
+
+    mime_type = audio.content_type or "audio/webm"
+
+    try:
+        transcript, _ = transcribe_audio(audio_bytes, mime_type=mime_type)
+        if not transcript:
+            raise HTTPException(
+                status_code=400,
+                detail="Could not detect clear English or Hindi speech in the recording.",
+            )
+        return TranscribeResponse(transcript=transcript)
+    except HTTPException:
+        raise
     except Exception as exc:
         _raise_gemini_http_error(exc)
 

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { ConversationFeed } from './components/ConversationFeed'
 import { MemoriesDrawer } from './components/MemoriesDrawer'
 import { useVoice } from './hooks/useVoice'
+import { useWakeWord, WAKE_PHRASE_LABEL } from './hooks/useWakeWord'
 import type { CommandMode, MemoryItem, VoiceState } from './types'
 
 const PLACEHOLDERS: Record<CommandMode, string> = {
@@ -115,15 +116,40 @@ function App() {
     toggleMute,
     micSupported,
     recordingSeconds,
+    autoStopActive,
     history,
     speakingEntryId,
+    pendingSave,
     error,
     clearError,
-    stopSpeaking,
+    startListening,
+    cancel,
+    confirmSave,
+    cancelPendingSave,
     replayReply,
     toggleMic,
     submitCommand,
-  } = useVoice({ initialMode: 'save', onMemorySaved: handleMemorySaved })
+  } = useVoice({ initialMode: 'query', onMemorySaved: handleMemorySaved })
+
+  const [draftSave, setDraftSave] = useState('')
+  const [prevPendingSave, setPrevPendingSave] = useState<string | null>(null)
+  if (pendingSave !== prevPendingSave) {
+    setPrevPendingSave(pendingSave)
+    setDraftSave(pendingSave ?? '')
+  }
+
+  const handleWake = useCallback(() => {
+    startListening({ autoStopOnSilence: true })
+  }, [startListening])
+
+  const { wakeSupported, wakeEnabled, wakeActive, toggleWake } = useWakeWord({
+    paused:
+      voiceState !== 'idle' ||
+      isSynthesizing ||
+      pendingSave !== null ||
+      drawerOpen,
+    onWake: handleWake,
+  })
 
   const handleSubmit = (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -160,6 +186,36 @@ function App() {
         </div>
 
         <div className="flex items-center gap-2">
+          {wakeSupported && (
+            <button
+              type="button"
+              onClick={toggleWake}
+              aria-pressed={wakeEnabled}
+              aria-label={
+                wakeEnabled
+                  ? `Disable wake word (${WAKE_PHRASE_LABEL})`
+                  : `Enable wake word (${WAKE_PHRASE_LABEL})`
+              }
+              className={`inline-flex min-h-10 items-center gap-2 rounded-full border px-3.5 text-sm transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-300 ${
+                wakeEnabled
+                  ? 'border-emerald-500/45 bg-emerald-500/12 text-emerald-200 hover:bg-emerald-500/20'
+                  : 'border-zinc-800 bg-zinc-900/80 text-zinc-300 hover:border-zinc-600 hover:text-zinc-100'
+              }`}
+            >
+              <span
+                aria-hidden="true"
+                className={`h-2 w-2 rounded-full ${
+                  wakeActive
+                    ? 'animate-pulse bg-emerald-400'
+                    : wakeEnabled
+                      ? 'bg-amber-400'
+                      : 'bg-zinc-500'
+                }`}
+              />
+              <span className="hidden sm:inline">Wake Word</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={toggleMute}
@@ -233,6 +289,50 @@ function App() {
           isSpeaking={voiceState === 'speaking'}
           onReplay={replayReply}
         />
+
+        {pendingSave !== null && (
+          <section
+            aria-label="Confirm memory before saving"
+            className="w-full max-w-xl rounded-2xl border border-emerald-500/35 bg-zinc-900/90 p-4 shadow-lg backdrop-blur"
+          >
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <p className="text-xs font-medium text-emerald-300">
+                Save this to your memory?
+              </p>
+              <span className="text-[11px] text-zinc-500">
+                You can edit before saving
+              </span>
+            </div>
+            <label htmlFor="confirm-memory-text" className="visually-hidden">
+              Memory text to save
+            </label>
+            <textarea
+              id="confirm-memory-text"
+              rows={2}
+              value={draftSave}
+              onChange={(e) => setDraftSave(e.target.value)}
+              autoFocus
+              className="w-full resize-none rounded-xl border border-zinc-700/80 bg-zinc-950/80 px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-emerald-400/60 focus:outline-none"
+            />
+            <div className="mt-3 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={cancelPendingSave}
+                className="inline-flex min-h-9 items-center rounded-full border border-zinc-700 px-3.5 text-xs font-medium text-zinc-300 transition hover:border-zinc-500 hover:text-zinc-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-300"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={!draftSave.trim()}
+                onClick={() => void confirmSave(draftSave)}
+                className="inline-flex min-h-9 items-center rounded-full bg-emerald-400 px-4 text-xs font-semibold text-zinc-950 transition hover:bg-emerald-300 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-300 disabled:cursor-not-allowed disabled:bg-zinc-800 disabled:text-zinc-500"
+              >
+                Confirm Save
+              </button>
+            </div>
+          </section>
+        )}
 
         {error && (
           <div
@@ -379,8 +479,19 @@ function App() {
               </button>
             </div>
 
-            <div className="flex min-h-[3.75rem] flex-col items-center gap-2.5 text-center">
-              <p className="text-sm font-medium text-zinc-300">
+            <div className="flex h-[6.5rem] flex-col items-center justify-start gap-2 text-center">
+              {voiceState === 'idle' && (
+                <p
+                  aria-hidden={!wakeActive}
+                  className={`h-5 text-xs leading-5 text-emerald-300/85 transition-opacity duration-150 ${
+                    wakeActive ? 'opacity-100' : 'opacity-0'
+                  }`}
+                >
+                  Listening for “{WAKE_PHRASE_LABEL}”
+                </p>
+              )}
+
+              <p className="text-sm font-medium leading-5 text-zinc-300">
                 {voiceState === 'listening'
                   ? `Recording… ${formatDuration(recordingSeconds)}`
                   : isSynthesizing
@@ -395,25 +506,39 @@ function App() {
               </p>
 
               {voiceState === 'listening' && (
-                <p
-                  aria-live="off"
-                  className="max-w-lg text-sm text-emerald-200/90"
-                >
-                  Tap the mic again to stop and send
-                </p>
+                <>
+                  <p
+                    aria-live="off"
+                    className="max-w-lg text-sm text-emerald-200/90"
+                  >
+                    {autoStopActive
+                      ? 'Speak now — stops automatically on silence'
+                      : 'Tap the mic again to send'}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={cancel}
+                    className="inline-flex min-h-8 items-center gap-1.5 rounded-full border border-zinc-700/80 bg-zinc-900/80 px-3.5 text-xs font-medium text-zinc-300 transition hover:border-rose-500/40 hover:bg-rose-500/10 hover:text-rose-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-300"
+                  >
+                    <span aria-hidden="true">×</span>
+                    Cancel
+                  </button>
+                </>
               )}
 
-              {(voiceState === 'speaking' || isSynthesizing) && (
+              {(voiceState === 'processing' ||
+                voiceState === 'speaking' ||
+                isSynthesizing) && (
                 <button
                   type="button"
-                  onClick={stopSpeaking}
+                  onClick={cancel}
                   className="inline-flex min-h-9 items-center gap-2 rounded-full border border-sky-400/40 bg-sky-500/10 px-4 text-sm font-medium text-sky-200 transition hover:bg-sky-500/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-300"
                 >
                   <span
                     aria-hidden="true"
                     className="h-2.5 w-2.5 rounded-[2px] bg-sky-300"
                   />
-                  {isSynthesizing ? 'Cancel' : 'Stop Speaking'}
+                  {voiceState === 'speaking' ? 'Stop Speaking' : 'Cancel'}
                 </button>
               )}
             </div>

@@ -2,20 +2,50 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-UVICORN_BIN="$ROOT_DIR/backend/venv/bin/uvicorn"
+BACKEND_DIR="$ROOT_DIR/backend"
+FRONTEND_DIR="$ROOT_DIR/frontend"
+VENV_DIR="$BACKEND_DIR/venv"
+UVICORN_BIN="$VENV_DIR/bin/uvicorn"
+
+pick_python() {
+  local candidate
+  for candidate in python3.13 python3.12 python3.11 python3.10 python3; do
+    if command -v "$candidate" >/dev/null 2>&1; then
+      if "$candidate" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)' >/dev/null 2>&1; then
+        echo "$candidate"
+        return 0
+      fi
+    fi
+  done
+  return 1
+}
 
 if [[ ! -x "$UVICORN_BIN" ]]; then
-  echo "Error: backend virtual environment not found at $UVICORN_BIN" >&2
-  exit 1
+  PYTHON_BIN="$(pick_python || true)"
+  if [[ -z "$PYTHON_BIN" ]]; then
+    echo "Error: Python 3.10+ is required but was not found on PATH." >&2
+    exit 1
+  fi
+  echo "Creating Python virtual environment with $PYTHON_BIN..."
+  "$PYTHON_BIN" -m venv "$VENV_DIR"
+  echo "Installing backend dependencies..."
+  "$VENV_DIR/bin/pip" install --upgrade pip >/dev/null
+  "$VENV_DIR/bin/pip" install -r "$BACKEND_DIR/requirements.txt"
 fi
 
-if [[ ! -d "$ROOT_DIR/frontend/node_modules" ]]; then
-  echo "Error: frontend/node_modules not found. Run 'npm --prefix frontend install' first." >&2
-  exit 1
+if [[ ! -d "$FRONTEND_DIR/node_modules" ]]; then
+  if ! command -v npm >/dev/null 2>&1; then
+    echo "Error: Node.js / npm is required but was not found on PATH." >&2
+    exit 1
+  fi
+  echo "Installing frontend dependencies..."
+  npm --prefix "$FRONTEND_DIR" install
 fi
 
-if [[ ! -f "$ROOT_DIR/backend/.env" ]]; then
-  echo "Warning: backend/.env not found. Copy backend/.env.example to backend/.env and set GEMINI_API_KEY."
+if [[ ! -f "$BACKEND_DIR/.env" ]]; then
+  cp "$BACKEND_DIR/.env.example" "$BACKEND_DIR/.env"
+  echo "Created backend/.env from backend/.env.example."
+  echo "Important: add your GEMINI_API_KEY in backend/.env before making voice or AI requests."
 fi
 
 BACKEND_PID=""
@@ -51,13 +81,13 @@ cleanup() {
 trap cleanup INT TERM EXIT
 
 (
-  cd "$ROOT_DIR/backend"
+  cd "$BACKEND_DIR"
   exec "$UVICORN_BIN" app.main:app --reload --port 8000
 ) &
 BACKEND_PID=$!
 
 (
-  cd "$ROOT_DIR/frontend"
+  cd "$FRONTEND_DIR"
   exec npm run dev
 ) &
 FRONTEND_PID=$!
