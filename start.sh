@@ -82,7 +82,7 @@ trap cleanup INT TERM EXIT
 
 (
   cd "$BACKEND_DIR"
-  exec "$UVICORN_BIN" app.main:app --reload --port 8000
+  exec "$UVICORN_BIN" app.main:app --reload --host 0.0.0.0 --port 8000
 ) &
 BACKEND_PID=$!
 

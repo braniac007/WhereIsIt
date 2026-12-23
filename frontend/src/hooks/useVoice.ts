@@ -589,6 +589,7 @@ export function useVoice(options: UseVoiceOptions = {}): UseVoiceResult {
 
       stopSpeaking()
       stopSilenceDetector()
+      setPendingSave(null)
       setError(null)
       setRecordingSeconds(0)
       chunksRef.current = []

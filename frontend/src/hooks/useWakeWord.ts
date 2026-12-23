@@ -44,19 +44,20 @@ declare global {
   }
 }
 
-export const WAKE_PHRASE_LABEL = 'OK Jarvis'
+export const WAKE_PHRASE_LABEL = 'OK Jarvis / Elli'
 
-const WAKE_WORD_RE = /\b(?:ok|okay|o\.?k\.?)\s+jarv(?:is|es|us)\b/i
-const WAKE_COOLDOWN_MS = 2500
+const WAKE_WORD_RE =
+  /(?:\b(?:ok|okay|o\.?k\.?|hey|hi)[\s,.;:-]+jarv(?:is|es|us)\b|\b(?:(?:hey|ok|okay|hi)[\s,.;:-]+)?(?:ell(?:i|ie|y)|eli|ali|all(?:y|ey)|ailey)\b|\bl\.?\s+e\.?\b|\bl\.e\.?|(?:जार्विस|एली|ऐली|इली|अली|हेली))/i
+const WAKE_COOLDOWN_MS = 2200
 
 function getRecognitionConstructor(): SpeechRecognitionConstructor | null {
   if (typeof window === 'undefined') return null
   return window.SpeechRecognition ?? window.webkitSpeechRecognition ?? null
 }
 
-function isWindowActive(): boolean {
+function isTabVisible(): boolean {
   if (typeof document === 'undefined') return false
-  return document.visibilityState === 'visible' && document.hasFocus()
+  return document.visibilityState === 'visible'
 }
 
 function playWakeChime(): void {
@@ -71,19 +72,19 @@ function playWakeChime(): void {
       const osc = ctx.createOscillator()
       const gain = ctx.createGain()
       osc.type = 'sine'
-      osc.frequency.setValueAtTime(freq, now + idx * 0.09)
-      gain.gain.setValueAtTime(0.001, now + idx * 0.09)
-      gain.gain.exponentialRampToValueAtTime(0.08, now + idx * 0.09 + 0.02)
-      gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.09 + 0.14)
+      osc.frequency.setValueAtTime(freq, now + idx * 0.08)
+      gain.gain.setValueAtTime(0.001, now + idx * 0.08)
+      gain.gain.exponentialRampToValueAtTime(0.08, now + idx * 0.08 + 0.02)
+      gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.08 + 0.13)
       osc.connect(gain)
       gain.connect(ctx.destination)
-      osc.start(now + idx * 0.09)
-      osc.stop(now + idx * 0.09 + 0.16)
+      osc.start(now + idx * 0.08)
+      osc.stop(now + idx * 0.08 + 0.15)
     })
 
     window.setTimeout(() => {
       void ctx.close()
-    }, 450)
+    }, 400)
   } catch {
     // Ignore audio context errors when blocked
   }
@@ -106,53 +107,52 @@ export function useWakeWord({
   onWake,
 }: UseWakeWordOptions): UseWakeWordResult {
   const [wakeEnabled, setWakeEnabled] = useState(true)
-  const [windowActive, setWindowActive] = useState(isWindowActive)
+  const [tabVisible, setTabVisible] = useState(isTabVisible)
   const wakeSupported = getRecognitionConstructor() !== null
 
   const onWakeRef = useRef(onWake)
-  const enabledRef = useRef(wakeEnabled)
   const shouldListenRef = useRef(false)
   const lastTriggeredRef = useRef(0)
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null)
   const restartTimerRef = useRef<number | null>(null)
+  const wakeTimerRef = useRef<number | null>(null)
 
-  const shouldListen = wakeSupported && wakeEnabled && windowActive && !paused
+  const shouldListen = wakeSupported && wakeEnabled && tabVisible && !paused
 
   useEffect(() => {
     onWakeRef.current = onWake
   }, [onWake])
 
   useEffect(() => {
-    enabledRef.current = wakeEnabled
-  }, [wakeEnabled])
-
-  useEffect(() => {
     shouldListenRef.current = shouldListen
   }, [shouldListen])
 
   useEffect(() => {
-    const syncWindowState = () => {
-      setWindowActive(isWindowActive())
+    const syncVisibility = () => {
+      setTabVisible(isTabVisible())
     }
-    window.addEventListener('focus', syncWindowState)
-    window.addEventListener('blur', syncWindowState)
-    document.addEventListener('visibilitychange', syncWindowState)
+    document.addEventListener('visibilitychange', syncVisibility)
     return () => {
-      window.removeEventListener('focus', syncWindowState)
-      window.removeEventListener('blur', syncWindowState)
-      document.removeEventListener('visibilitychange', syncWindowState)
+      document.removeEventListener('visibilitychange', syncVisibility)
     }
   }, [])
 
-  const clearRestartTimer = useCallback(() => {
+  const clearTimers = useCallback(() => {
     if (restartTimerRef.current !== null) {
       window.clearTimeout(restartTimerRef.current)
       restartTimerRef.current = null
     }
+    if (wakeTimerRef.current !== null) {
+      window.clearTimeout(wakeTimerRef.current)
+      wakeTimerRef.current = null
+    }
   }, [])
 
   const stopRecognizer = useCallback(() => {
-    clearRestartTimer()
+    if (restartTimerRef.current !== null) {
+      window.clearTimeout(restartTimerRef.current)
+      restartTimerRef.current = null
+    }
     const rec = recognitionRef.current
     if (rec) {
       recognitionRef.current = null
@@ -165,7 +165,7 @@ export function useWakeWord({
         // Ignore abort errors when already stopped
       }
     }
-  }, [clearRestartTimer])
+  }, [])
 
   useEffect(() => {
     if (!shouldListen) {
@@ -192,25 +192,38 @@ export function useWakeWord({
         const now = Date.now()
         if (now - lastTriggeredRef.current < WAKE_COOLDOWN_MS) return
 
+        // Include previous result chunk so "OK" + "Jarvis" split across two results still matches
+        const start = Math.max(0, event.resultIndex - 1)
         let text = ''
-        for (let i = event.resultIndex; i < event.results.length; i += 1) {
+        for (let i = start; i < event.results.length; i += 1) {
           text += `${event.results[i][0]?.transcript ?? ''} `
         }
 
-        if (WAKE_WORD_RE.test(text)) {
+        const trimmed = text.trim()
+        if (trimmed) {
+          console.debug('[wake] heard:', trimmed)
+        }
+
+        if (WAKE_WORD_RE.test(trimmed)) {
           lastTriggeredRef.current = now
           stopRecognizer()
           playWakeChime()
-          onWakeRef.current()
+          if (wakeTimerRef.current !== null) {
+            window.clearTimeout(wakeTimerRef.current)
+          }
+          wakeTimerRef.current = window.setTimeout(() => {
+            wakeTimerRef.current = null
+            onWakeRef.current()
+          }, 80)
         }
       }
 
       rec.onerror = (event) => {
+        console.debug('[wake] error:', event.error)
         if (
           event.error === 'not-allowed' ||
           event.error === 'service-not-allowed'
         ) {
-          enabledRef.current = false
           setWakeEnabled(false)
           stopRecognizer()
         }
@@ -221,15 +234,22 @@ export function useWakeWord({
           recognitionRef.current = null
         }
         if (!active || !shouldListenRef.current) return
-        clearRestartTimer()
-        restartTimerRef.current = window.setTimeout(startRecognizer, 300)
+        if (restartTimerRef.current !== null) {
+          window.clearTimeout(restartTimerRef.current)
+        }
+        restartTimerRef.current = window.setTimeout(startRecognizer, 250)
       }
 
       recognitionRef.current = rec
       try {
         rec.start()
-      } catch {
+      } catch (err) {
+        console.debug('[wake] start failed, retrying:', err)
         recognitionRef.current = null
+        if (restartTimerRef.current !== null) {
+          window.clearTimeout(restartTimerRef.current)
+        }
+        restartTimerRef.current = window.setTimeout(startRecognizer, 400)
       }
     }
 
@@ -239,7 +259,14 @@ export function useWakeWord({
       active = false
       stopRecognizer()
     }
-  }, [shouldListen, clearRestartTimer, stopRecognizer])
+  }, [shouldListen, stopRecognizer])
+
+  useEffect(() => {
+    return () => {
+      clearTimers()
+      stopRecognizer()
+    }
+  }, [clearTimers, stopRecognizer])
 
   const toggleWake = useCallback(() => {
     if (!wakeSupported) return

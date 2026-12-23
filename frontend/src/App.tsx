@@ -143,11 +143,7 @@ function App() {
   }, [startListening])
 
   const { wakeSupported, wakeEnabled, wakeActive, toggleWake } = useWakeWord({
-    paused:
-      voiceState !== 'idle' ||
-      isSynthesizing ||
-      pendingSave !== null ||
-      drawerOpen,
+    paused: voiceState !== 'idle' || isSynthesizing || drawerOpen,
     onWake: handleWake,
   })
 

@@ -206,7 +206,53 @@ def save_memory(text: str) -> tuple[str, str]:
     return memory_id, confirmation_reply
 
 
+_GREETING_RE = re.compile(
+    r"^\s*(?:"
+    r"(?:hi+|hello+|hey+|hlo|yo)(?:\s+(?:jarvis|elli|there|whereisit))?|"
+    r"good\s+(?:morning|afternoon|evening)(?:\s+(?:jarvis|elli))?|"
+    r"(?:how\s+are\s+you|how\s+r\s+u|what'?s\s+up)|"
+    r"(?:thanks?|thank\s+you|bye+|goodbye)(?:\s+(?:jarvis|elli))?"
+    r")[\s!.?]*$",
+    re.IGNORECASE,
+)
+
+_HINDI_GREETING_RE = re.compile(
+    r"^\s*(?:"
+    r"(?:नमस्ते|नमस्कार|हैलो|हेलो|हाय|प्रणाम)(?:\s+(?:जार्विस|एली))?|"
+    r"(?:कैसे\s+हो|कैसी\s+हो|आप\s+कैसे\s+हैं|क्या\s+हाल\s+है)|"
+    r"(?:धन्यवाद|शुक्रिया|थैंक\s+यू|बाय|अलविदा)(?:\s+(?:जार्विस|एली))?"
+    r")[\s!।.?]*$"
+)
+
+
+def _match_greeting(text: str) -> Optional[str]:
+    if _HINDI_GREETING_RE.match(text):
+        if any(w in text for w in ("कैसे", "कैसी", "हाल")):
+            return "मैं बिल्कुल ठीक हूँ और मदद के लिए तैयार हूँ। आपको क्या ढूँढना है?"
+        if any(w in text for w in ("धन्यवाद", "शुक्रिया", "थैंक")):
+            return "कोई बात नहीं! जब भी कुछ ढूँढना या सेव करना हो, बता दीजिए।"
+        if any(w in text for w in ("बाय", "अलविदा")):
+            return "अलविदा! ज़रूरत पड़ने पर फिर बुला लीजिएगा।"
+        return "नमस्ते! मुझसे पूछिए कि कोई चीज़ कहाँ रखी है, या कुछ याद रखने के लिए Save पर स्विच करें।"
+
+    if _GREETING_RE.match(text):
+        lower = text.lower()
+        if "how are" in lower or "how r u" in lower or "what's up" in lower or "whats up" in lower:
+            return "I'm doing great and ready to help you find anything at home. What are you looking for?"
+        if "thank" in lower:
+            return "You're welcome! Let me know anytime you need to find or save something."
+        if "bye" in lower:
+            return "Goodbye! Just say OK Jarvis or Elli whenever you need me."
+        return "Hello! Ask me where you kept something, or switch to Save to remember a new note."
+
+    return None
+
+
 def query_memories(question: str, top_k: int = 5) -> tuple[str, list[SourceMemory]]:
+    greeting_reply = _match_greeting(question)
+    if greeting_reply is not None:
+        return greeting_reply, []
+
     total = collection.count()
     if total == 0:
         return "You don't have any saved memories yet.", []

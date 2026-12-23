@@ -100,6 +100,44 @@ By default, the backend allows `http://localhost:5173` and `http://localhost:808
 ALLOWED_ORIGINS=https://yourdomain.com
 ```
 
+## Mobile App (Flutter — Android & iOS)
+
+The `mobile/` folder contains a native dark-mode Flutter app with the same voice-first experience—including the **`"OK Jarvis" / "Elli"`** wake word (ear icon toggle), automatic silence stop, **Confirm Save** card, **Memories** drawer, and custom launch icon.
+
+### 1. Serve the Backend Locally (for Mobile over Wi-Fi)
+
+```bash
+./start.sh
+```
+
+`start.sh` binds FastAPI to **`0.0.0.0:8000`**, so any phone on the same Wi-Fi network can reach it. Find your computer's local IP address:
+- **macOS:** `ipconfig getifaddr en0` (e.g., `192.168.1.66`)
+- **Linux:** `hostname -I`
+
+Your local backend URL will be **`http://<your-computer-ip>:8000`**. *(For a deployed Linux server over the internet, use your `https://` domain.)*
+
+### 2. Build & Install the Android App
+
+```bash
+cd mobile
+flutter pub get
+flutter build apk --release   # builds mobile/build/app/outputs/flutter-apk/app-release.apk
+flutter install --release     # installs onto a USB-connected Android phone
+```
+
+*(You can also copy `app-release.apk` directly to your phone to install it. For **iOS**, open `mobile/ios/Runner.xcworkspace` in Xcode, select your signing team, and build to your device.)*
+
+### 3. Connect the Mobile App to Your Server
+
+1. Launch **WhereIsIt** on your phone and grant microphone permission when prompted.
+2. Tap the **Settings** (gear) icon in the top-right corner.
+3. Enter your backend URL:
+   - **Real phone on same Wi-Fi:** `http://<your-computer-ip>:8000` *(most reliable on Android)*
+   - **Android emulator:** `http://10.0.2.2:8000`
+   - **iOS simulator:** `http://127.0.0.1:8000`
+   - **Deployed server:** `https://yourdomain.com`
+4. Tap **Test Connection** → verify `"Connected"` → tap **Save URL** (saved locally via `SharedPreferences`).
+
 ## Project Structure
 
 ```text
